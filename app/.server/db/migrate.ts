@@ -125,7 +125,6 @@ const MIGRATIONS: readonly Migration[] = [
 ]
 
 export async function migrateDatabase(handle: DatabaseHandle): Promise<readonly string[]> {
-  await handle.client.execute('PRAGMA foreign_keys = ON')
   await handle.client.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY NOT NULL,
     applied_at INTEGER NOT NULL

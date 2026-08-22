@@ -15,6 +15,7 @@ export async function initializeDatabase(
   handle: DatabaseHandle,
   options: InitializeDatabaseOptions = {},
 ): Promise<{ readonly migrations: readonly string[]; readonly seed: SeedResult }> {
+  await handle.ready
   const migrations = await migrateDatabase(handle)
   const seed = await seedDatabase(handle.db, options.seed ?? 'when-empty')
   return { migrations, seed }
