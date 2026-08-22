@@ -20,6 +20,34 @@ const DAY_MS = 86_400_000
 
 const normalise = (value: string): string => value.trim().toLocaleLowerCase('en')
 
+const MAX_TERMS = 10
+const MAX_TERM_LENGTH = 32
+
+/**
+ * Build a safe FTS5 MATCH expression from untrusted input.
+ *
+ * FTS5's MATCH argument is a query language, not a string: an unbalanced quote
+ * or a bare `*` is a syntax error that surfaces as a 500, and `OR` / `NEAR` /
+ * `column:` would let a visitor rewrite the query. Every term here is reduced
+ * to alphanumerics, so nothing the user types can reach the parser as syntax.
+ *
+ * Returns null when nothing searchable survives; callers treat that as "no text
+ * filter", not as "no results".
+ */
+export function toFtsMatchExpression(query: string): string | null {
+  const terms = [
+    ...new Set(
+      normalise(query)
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+        .map((term) => term.slice(0, MAX_TERM_LENGTH)),
+    ),
+  ].slice(0, MAX_TERMS)
+
+  if (terms.length === 0) return null
+  return terms.map((term) => `"${term}"*`).join(' AND ')
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

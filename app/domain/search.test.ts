@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Job } from './job'
 import { DEFAULT_JOB_QUERY } from './query'
-import { rankJobs } from './search'
+import { rankJobs, toFtsMatchExpression } from './search'
 
 const now = new Date('2026-08-21T00:00:00Z')
 
@@ -73,5 +73,52 @@ describe('rankJobs', () => {
 
     expect(ranked.map(({ job: match }) => match.id)).toEqual(['go'])
     expect(jobs.map(({ id }) => id)).toEqual(originalOrder)
+  })
+})
+
+describe('toFtsMatchExpression', () => {
+  it('quotes each term and makes it a prefix match', () => {
+    expect(toFtsMatchExpression('react senior')).toBe('"react"* AND "senior"*')
+  })
+
+  it('collapses whitespace and lowercases', () => {
+    expect(toFtsMatchExpression('  React   SENIOR ')).toBe('"react"* AND "senior"*')
+  })
+
+  it('returns null when nothing searchable survives', () => {
+    expect(toFtsMatchExpression('')).toBeNull()
+    expect(toFtsMatchExpression('   ')).toBeNull()
+    expect(toFtsMatchExpression('"')).toBeNull()
+    expect(toFtsMatchExpression('!!! ***')).toBeNull()
+  })
+
+  it('strips punctuation rather than letting it reach the parser', () => {
+    expect(toFtsMatchExpression('c++')).toBe('"c"*')
+    expect(toFtsMatchExpression('node.js')).toBe('"node"* AND "js"*')
+  })
+
+  it('treats FTS operators as ordinary terms', () => {
+    // Without this, a user searching for "react or vue" would get an OR query.
+    expect(toFtsMatchExpression('react OR vue')).toBe('"react"* AND "or"* AND "vue"*')
+    expect(toFtsMatchExpression('a NEAR b')).toBe('"a"* AND "near"* AND "b"*')
+  })
+
+  it('cannot be used to inject a quote', () => {
+    const expression = toFtsMatchExpression('react" OR title:"admin')
+    expect(expression).not.toBeNull()
+    // Every double quote in the output is one we added, in pairs.
+    expect((expression ?? '').split('"').length % 2).toBe(1)
+  })
+
+  it('caps term count and term length', () => {
+    const many = toFtsMatchExpression(Array.from({ length: 20 }, (_, i) => `t${i}`).join(' '))
+    expect((many ?? '').split(' AND ')).toHaveLength(10)
+
+    const long = toFtsMatchExpression('a'.repeat(80))
+    expect(long).toBe(`"${'a'.repeat(32)}"*`)
+  })
+
+  it('deduplicates repeated terms', () => {
+    expect(toFtsMatchExpression('react react')).toBe('"react"*')
   })
 })
