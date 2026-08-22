@@ -127,11 +127,13 @@ export function createAuthService(
         throw new AuthError('invalid_credentials', 'Email or password is incorrect.')
       }
 
-      await limitConcurrentSessions(db, user.id, 4)
       const session = await createSession(db, user.id, {
         now: now(),
         ttlMs: options.sessionTtlMs,
       })
+      // After creation, so the new session counts toward the cap rather than
+      // pushing the total to keep + 1.
+      await limitConcurrentSessions(db, user.id, 4, now())
       return { user: publicUser(user), session }
     },
 

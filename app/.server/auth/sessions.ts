@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { and, eq, lt } from 'drizzle-orm'
+import { and, eq, gt, inArray, lt } from 'drizzle-orm'
 
 import type { Database } from '../db/client'
 import { sessions, users, type UserRole } from '../db/schema'
@@ -163,15 +163,18 @@ export async function limitConcurrentSessions(
   db: Database,
   userId: string,
   keep: number,
+  now: Date = new Date(),
 ): Promise<void> {
-  const active = await db
+  const live = await db
     .select({ tokenHash: sessions.tokenHash })
     .from(sessions)
-    .where(and(eq(sessions.userId, userId)))
+    .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, now.getTime())))
     .orderBy(sessions.lastSeenAt)
 
-  const remove = active.slice(0, Math.max(0, active.length - keep))
-  for (const session of remove) {
-    await db.delete(sessions).where(eq(sessions.tokenHash, session.tokenHash))
-  }
+  const stale = live.slice(0, Math.max(0, live.length - keep)).map(({ tokenHash }) => tokenHash)
+  if (stale.length === 0) return
+
+  // One statement, not one per row: each round trip to a remote libSQL server
+  // costs more than the delete itself.
+  await db.delete(sessions).where(inArray(sessions.tokenHash, stale))
 }
