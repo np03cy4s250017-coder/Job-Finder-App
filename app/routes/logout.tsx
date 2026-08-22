@@ -1,10 +1,11 @@
 import { Form, Link, redirect } from 'react-router'
 
 import { readSessionToken } from '../.server/auth'
-import { clearedSessionCookieHeader, getViewer } from '../.server/request-auth'
+import { clearedSessionCookieHeaders, getViewer } from '../.server/request-auth'
 import { getRuntimeEnv } from '../.server/env'
 import { getRuntimeServices } from '../.server/runtime'
 import { requireValidCsrf } from '../.server/security/csrf'
+import { requestUsesSecureCookies } from '../.server/security/cookies'
 import { useRootData } from '../root'
 import type { Route } from './+types/logout'
 
@@ -16,17 +17,18 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const formData = await request.formData()
   await requireValidCsrf(request, formData, getRuntimeEnv().sessionSecret)
-  const token = readSessionToken(request.headers.get('Cookie'))
+  const token = readSessionToken(request.headers.get('Cookie'), {
+    secure: requestUsesSecureCookies(request),
+  })
 
   if (token !== null) {
     const { auth } = await getRuntimeServices()
     await auth.logout(token)
   }
 
-  return redirect('/jobs', {
-    status: 303,
-    headers: { 'Set-Cookie': clearedSessionCookieHeader(request) },
-  })
+  const headers = new Headers()
+  for (const cookie of clearedSessionCookieHeaders(request)) headers.append('Set-Cookie', cookie)
+  return redirect('/jobs', { status: 303, headers })
 }
 
 export function meta() {
