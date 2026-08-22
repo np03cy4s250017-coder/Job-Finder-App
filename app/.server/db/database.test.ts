@@ -16,7 +16,7 @@ describe('database initialization', () => {
     const first = await initializeDatabase(handle, { seed: 'when-empty' })
     const second = await initializeDatabase(handle, { seed: 'when-empty' })
 
-    expect(first.migrations).toEqual(['0001_initial'])
+    expect(first.migrations).toEqual(['0001_initial', '0002_jobs_fts'])
     expect(first.seed.seeded).toBe(true)
     expect(second.migrations).toEqual([])
     expect(second.seed.seeded).toBe(false)
