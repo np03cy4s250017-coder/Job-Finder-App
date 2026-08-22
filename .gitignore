@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+.react-router
+coverage
+.data/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.local
+.DS_Store
+.vscode
+test-results
+playwright-report
