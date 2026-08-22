@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
+import { createEmployerService } from '../services/employer'
 import { initializeDatabase } from './index'
+import { jobs } from './schema'
+import { DEMO_ACCOUNTS } from './seed'
 import { createTestDatabase } from './testing'
 import { ftsIsConsistent, indexJob, reindexJobs, removeJobFromIndex } from './fts'
 
@@ -74,5 +77,47 @@ describe('jobs_fts', () => {
     expect(await ftsIsConsistent(handle.db)).toBe(false)
     await reindexJobs(handle.db)
     expect(await ftsIsConsistent(handle.db)).toBe(true)
+  })
+})
+
+describe('index synchronisation through the employer service', () => {
+  it('indexes a job the moment it is created, before it is published', async () => {
+    const employer = createEmployerService(handle.db)
+    const draft = await employer.createJob(DEMO_ACCOUNTS.employer.id, DEMO_ACCOUNTS.companyId, {
+      title: 'Kathmandu Elixir Engineer',
+      summary: 'Build concurrent services for a growing platform team.',
+      description: 'Own OTP services end to end and mentor engineers on fault tolerant design.',
+      responsibilities: ['Design OTP applications.'],
+      requirements: ['Production Elixir experience.'],
+      benefits: ['Hybrid work.'],
+      location: 'Kathmandu, Nepal',
+      workMode: 'Hybrid',
+      type: 'Full-time',
+      level: 'Senior',
+      salaryMinNpr: 200_000,
+      salaryMaxNpr: 260_000,
+      tags: ['Elixir'],
+      featured: false,
+    })
+
+    expect(await matches('"elixir"*')).toContain(draft.id)
+  })
+
+  it('reflects an edited title', async () => {
+    const employer = createEmployerService(handle.db)
+    const rows = await handle.db.select({ id: jobs.id }).from(jobs).where(eq(jobs.title, 'Kathmandu Elixir Engineer'))
+    const id = rows[0]?.id ?? ''
+
+    await employer.updateJob(DEMO_ACCOUNTS.employer.id, id, { title: 'Kathmandu Erlang Engineer' })
+
+    // Scoped to the title column: the job's tags legitimately still say
+    // "Elixir" (the patch above only touched title, and updateJob correctly
+    // preserves every field it wasn't asked to change), so an unscoped
+    // MATCH would still find this job through that unrelated column. That
+    // is the index correctly mirroring the row, not staleness. Scoping to
+    // `title` is what isolates the assertion this test is actually making:
+    // did the title column's indexed content follow the edit.
+    expect(await matches('title:"erlang"*')).toContain(id)
+    expect(await matches('title:"elixir"*')).not.toContain(id)
   })
 })

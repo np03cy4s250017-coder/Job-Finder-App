@@ -15,6 +15,7 @@ import {
   type Job,
 } from '../../domain/job'
 import type { Database } from '../db/client'
+import { indexJob } from '../db/fts'
 import {
   applicationEvents,
   applications,
@@ -150,6 +151,8 @@ export function createEmployerService(db: Database): EmployerService {
     if (target === 'closed' && current.job.status !== 'published') {
       throw new ServiceError('invalid_state', 'Only published jobs can be closed.')
     }
+    // No index write here: this only changes status, postedAt, expiresAt and
+    // version, none of which are indexed columns.
     const timestamp = now.getTime()
     const nextVersion = current.job.version + 1
     const updated = await db
@@ -229,7 +232,18 @@ export function createEmployerService(db: Database): EmployerService {
         updatedAt: timestamp,
         version: 1,
       }
-      await db.insert(jobs).values(row)
+      await db.transaction(async (tx) => {
+        await tx.insert(jobs).values(row)
+        await indexJob(tx, {
+          id: row.id,
+          title: row.title,
+          tags: row.tags,
+          companyName: company.name,
+          location: row.location,
+          summary: row.summary,
+          description: row.description,
+        })
+      })
       return mapJob(row, company)
     },
 
@@ -242,13 +256,24 @@ export function createEmployerService(db: Database): EmployerService {
       const merged = createEmployerJobSchema.parse({ ...current.job, ...patch })
       const timestamp = now.getTime()
       const version = current.job.version + 1
-      const updated = await db
-        .update(jobs)
-        .set({ ...merged, updatedAt: timestamp, version })
-        .where(and(eq(jobs.id, jobId), eq(jobs.version, current.job.version)))
-      if (updated.rowsAffected !== 1) {
-        throw new ServiceError('conflict', 'The job changed. Reload and try again.')
-      }
+      await db.transaction(async (tx) => {
+        const updated = await tx
+          .update(jobs)
+          .set({ ...merged, updatedAt: timestamp, version })
+          .where(and(eq(jobs.id, jobId), eq(jobs.version, current.job.version)))
+        if (updated.rowsAffected !== 1) {
+          throw new ServiceError('conflict', 'The job changed. Reload and try again.')
+        }
+        await indexJob(tx, {
+          id: jobId,
+          title: merged.title,
+          tags: merged.tags,
+          companyName: current.company.name,
+          location: merged.location,
+          summary: merged.summary,
+          description: merged.description,
+        })
+      })
       return mapJob({ ...current.job, ...merged, updatedAt: timestamp, version }, current.company)
     },
 
