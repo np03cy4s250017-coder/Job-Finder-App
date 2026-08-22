@@ -5,6 +5,7 @@ import { getViewer, safeReturnTo, sessionCookieHeader } from '../.server/request
 import { getRuntimeServices } from '../.server/runtime'
 import { getRuntimeEnv } from '../.server/env'
 import { requireValidCsrf } from '../.server/security/csrf'
+import { clientIp, enforceRateLimit } from '../.server/security/request-limit'
 import { useRootData } from '../root'
 import type { Route } from './+types/sign-in'
 import {
@@ -24,6 +25,16 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   const formData = await request.formData()
+  const email = typeof formData.get('email') === 'string'
+    ? String(formData.get('email')).trim().toLocaleLowerCase('en-US')
+    : ''
+  // Rate-limited before CSRF validation, not after: this must be the first
+  // gate a repeated sign-in attempt meets, so that hammering the endpoint
+  // with garbage requests (invalid CSRF included) is throttled rather than
+  // silently free, and so the Argon2 call further down is unreachable at all
+  // once the budget is spent.
+  enforceRateLimit(request, 'signin-ip')
+  enforceRateLimit(request, 'signin', `${clientIp(request)}|${email}`)
   await requireValidCsrf(request, formData, getRuntimeEnv().sessionSecret)
   const values = authValues(formData)
   const parsed = signInSchema.safeParse({

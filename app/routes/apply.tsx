@@ -12,6 +12,7 @@ import { getRuntimeEnv } from '../.server/env'
 import { requireViewer } from '../.server/request-auth'
 import { getRuntimeServices } from '../.server/runtime'
 import { requireValidCsrf } from '../.server/security/csrf'
+import { enforceRateLimit } from '../.server/security/request-limit'
 import { ServiceError } from '../.server/services'
 import { parsePublicResumeUrl } from '../domain'
 import {
@@ -63,6 +64,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
   const viewer = await requireViewer(request, ['candidate'])
   const formData = await request.formData()
   await requireValidCsrf(request, formData, getRuntimeEnv().sessionSecret)
+  enforceRateLimit(request, 'apply', viewer.id)
 
   const values = valuesFrom(formData)
   const errors: MutableApplicationFormErrors = {}

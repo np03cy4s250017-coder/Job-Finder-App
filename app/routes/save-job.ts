@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { getViewer, safeReturnTo } from '../.server/request-auth'
 import { getRuntimeEnv } from '../.server/env'
 import { requireValidCsrf } from '../.server/security/csrf'
+import { enforceRateLimit } from '../.server/security/request-limit'
 import { getRuntimeServices } from '../.server/runtime'
 import { ServiceError } from '../.server/services'
 import type { Route } from './+types/save-job'
@@ -32,6 +33,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (viewer.role !== 'candidate') {
     throw new Response('A candidate account is required to save jobs.', { status: 403 })
   }
+  enforceRateLimit(request, 'save-job', viewer.id)
 
   const parsed = saveJobSchema.safeParse({
     jobId: formData.get('jobId'),
