@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { ReactNode } from 'react'
 import {
   data,
@@ -11,6 +13,7 @@ import {
   useRouteLoaderData,
 } from 'react-router'
 
+import { requestIdRouterContext, withRequestId } from './.server/observability/context'
 import { getViewer } from './.server/request-auth'
 import { getRuntimeServices } from './.server/runtime'
 import { issueCsrfToken } from './.server/security/csrf'
@@ -19,6 +22,20 @@ import type { Route } from './+types/root'
 import { AppShell, type ShellUser } from './components'
 import { useNonce } from './nonce'
 import stylesheet from './styles/app.css?url'
+
+// Mints one request id per request, before any loader or action runs, and
+// enters the AsyncLocalStorage scope the structured logger reads from. Every
+// `logger.*` call made by loaders/actions (rate limiting, sign-in, saves,
+// applications, ...) for this request is now correlated. entry.server.tsx
+// reads the same id back off `context` at render time rather than minting its
+// own, so a single request has exactly one requestId end to end.
+export const middleware: Route.MiddlewareFunction[] = [
+  async ({ context }, next) => {
+    const requestId = randomUUID()
+    context.set(requestIdRouterContext, requestId)
+    return withRequestId(requestId, () => next())
+  },
+]
 
 export async function loader({ request }: Route.LoaderArgs) {
   const { sessionSecret } = getRuntimeEnv()

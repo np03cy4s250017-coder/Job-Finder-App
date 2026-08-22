@@ -8,7 +8,7 @@ import { isbot } from "isbot";
 import type { RenderToPipeableStreamOptions } from "react-dom/server";
 import { renderToPipeableStream } from "react-dom/server";
 
-import { withRequestId } from "./.server/observability/context";
+import { requestIdRouterContext, withRequestId } from "./.server/observability/context";
 import { logger } from "./.server/observability/logger";
 import { NonceProvider } from "./nonce";
 
@@ -60,9 +60,16 @@ export default function handleRequest(
   responseStatusCode: number,
   responseHeaders: Headers,
   routerContext: EntryContext,
-  _loadContext: RouterContextProvider,
+  loadContext: RouterContextProvider,
 ) {
-  return withRequestId(randomUUID(), () => {
+  // root.tsx's middleware mints this id before any loader/action runs and
+  // enters the AsyncLocalStorage scope for the data-loading phase; read it
+  // back here rather than minting a second, uncorrelated id for the render
+  // phase. The fallback only matters for requests that never reach root's
+  // middleware (there are none in this app today, but a resource route added
+  // without going through root would otherwise get an undefined requestId).
+  const requestId = loadContext.get(requestIdRouterContext) ?? randomUUID();
+  return withRequestId(requestId, () => {
     const nonce = randomBytes(16).toString("base64");
     for (const [name, value] of Object.entries(securityHeaders(nonce))) {
       responseHeaders.set(name, value);
