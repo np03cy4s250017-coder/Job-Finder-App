@@ -42,6 +42,48 @@ export function mapJob(row: JobRow, company: CompanyProjection): Job {
   })
 }
 
+/**
+ * Raw SQL returns the database's snake_case column names, unlike a Drizzle
+ * select. This adapts one search row back onto mapJob so there is exactly one
+ * place that knows the Job shape.
+ */
+export function mapSearchRow(row: Record<string, unknown>): Job {
+  return mapJob(
+    {
+      id: String(row.id),
+      slug: String(row.slug),
+      companyId: String(row.company_id),
+      title: String(row.title),
+      summary: String(row.summary),
+      description: String(row.description),
+      responsibilities: JSON.parse(String(row.responsibilities)) as readonly string[],
+      requirements: JSON.parse(String(row.requirements)) as readonly string[],
+      benefits: JSON.parse(String(row.benefits)) as readonly string[],
+      location: String(row.location),
+      workMode: row.work_mode as JobRow['workMode'],
+      type: row.type as JobRow['type'],
+      level: row.level as JobRow['level'],
+      salaryMinNpr: row.salary_min_npr === null ? null : Number(row.salary_min_npr),
+      salaryMaxNpr: row.salary_max_npr === null ? null : Number(row.salary_max_npr),
+      currency: String(row.currency),
+      tags: JSON.parse(String(row.tags)) as readonly string[],
+      status: row.status as JobRow['status'],
+      featured: row.featured === 1,
+      postedAt: row.posted_at === null ? null : Number(row.posted_at),
+      expiresAt: row.expires_at === null ? null : Number(row.expires_at),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+      version: Number(row.version),
+    },
+    {
+      id: String(row.c_id),
+      name: String(row.c_name),
+      logoUrl: row.c_logo_url === null ? null : String(row.c_logo_url),
+      verified: row.c_verified === 1,
+    },
+  )
+}
+
 export interface ApplicationRecord {
   readonly id: string
   readonly candidateId: string

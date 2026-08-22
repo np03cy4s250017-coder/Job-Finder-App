@@ -1,12 +1,13 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
-import { applyJobFilters, jobFacetCounts, type JobFacetCounts } from '../../domain/filter'
+import { jobFacetCounts, type JobFacetCounts } from '../../domain/filter'
 import type { PublicJob } from '../../domain/job'
 import { normaliseJobQuery, type JobQuery } from '../../domain/query'
 import { rankJobs } from '../../domain/search'
 import type { Database } from '../db/client'
 import { companies, jobs, savedJobs } from '../db/schema'
-import { mapJob } from './mappers'
+import { jobScope, orderExpression } from './job-query'
+import { mapJob, mapSearchRow } from './mappers'
 
 export interface ListJobsInput {
   readonly query?: Partial<JobQuery>
@@ -72,24 +73,36 @@ export function createJobsService(db: Database): JobsService {
   return {
     async list(input = {}) {
       const now = input.now ?? new Date()
+      const at = now.getTime()
       const query = normaliseJobQuery(input.query ?? {})
       const page = Math.max(1, Math.floor(input.page ?? 1))
       const pageSize = Math.min(50, Math.max(1, Math.floor(input.pageSize ?? 20)))
-      const [catalogue, savedIds] = await Promise.all([
-        activeJobs(now),
-        savedIdsFor(input.viewerId),
+      const scope = jobScope(query, at, input.viewerId, null)
+
+      const [totals, rows] = await Promise.all([
+        db.all<{ total: number }>(sql`SELECT COUNT(*) AS total ${scope}`),
+        db.all<Record<string, unknown>>(sql`
+          SELECT j.*, c.id AS c_id, c.name AS c_name, c.logo_url AS c_logo_url,
+                 c.verified AS c_verified,
+                 CASE WHEN ${input.viewerId === undefined
+                   ? sql`0`
+                   : sql`EXISTS (SELECT 1 FROM saved_jobs sv
+                                 WHERE sv.job_id = j.id AND sv.user_id = ${input.viewerId})`}
+                   THEN 1 ELSE 0 END AS is_saved
+          ${scope}
+          ORDER BY ${orderExpression(query, at)}
+          LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+        `),
       ])
-      const filtered = applyJobFilters(catalogue, query, savedIds)
-      const ranked = rankJobs(filtered, query, now)
-      const total = ranked.length
-      const start = (page - 1) * pageSize
-      const resultJobs = ranked.slice(start, start + pageSize).map(({ job }) => ({
-        ...job,
-        saved: savedIds.has(job.id),
-      }))
+
+      const total = totals[0]?.total ?? 0
+
+      // Facets still run on the in-memory catalogue. Task 13 replaces this.
+      const catalogue = await activeJobs(now)
+      const savedIds = await savedIdsFor(input.viewerId)
 
       return {
-        jobs: resultJobs,
+        jobs: rows.map((row) => ({ ...mapSearchRow(row), saved: row.is_saved === 1 })),
         facets: jobFacetCounts(catalogue, query, savedIds, now),
         total,
         page,
