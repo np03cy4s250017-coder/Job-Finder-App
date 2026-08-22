@@ -52,6 +52,21 @@ describe('public jobs and saves', () => {
     expect(await service.isSaved(DEMO_ACCOUNTS.candidate.id, 'job-everest-react')).toBe(true)
     expect(await service.list(DEMO_ACCOUNTS.candidate.id)).toHaveLength(1)
   })
+
+  it('counts saved jobs and active applications without loading their rows', async () => {
+    const saved = createSavedJobsService(handle.db)
+    const candidate = createCandidateApplicationService(handle.db)
+
+    expect(await saved.countFor(DEMO_ACCOUNTS.candidate.id)).toBe(
+      (await saved.list(DEMO_ACCOUNTS.candidate.id)).length,
+    )
+
+    const active = await candidate.countActiveFor(DEMO_ACCOUNTS.candidate.id)
+    const listed = (await candidate.list(DEMO_ACCOUNTS.candidate.id)).filter(
+      ({ status }) => !['hired', 'rejected', 'withdrawn'].includes(status),
+    ).length
+    expect(active).toBe(listed)
+  })
 })
 
 describe('candidate and employer workflow', () => {

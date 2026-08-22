@@ -31,14 +31,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   if (viewer?.role === 'candidate') {
     const { savedJobs, applications } = await getRuntimeServices()
-    const [saved, candidateApplications] = await Promise.all([
-      savedJobs.list(viewer.id),
-      applications.list(viewer.id),
+    ;[savedCount, applicationCount] = await Promise.all([
+      savedJobs.countFor(viewer.id),
+      applications.countActiveFor(viewer.id),
     ])
-    savedCount = saved.length
-    applicationCount = candidateApplications.filter(
-      ({ status }) => !['hired', 'rejected', 'withdrawn'].includes(status),
-    ).length
   }
 
   const headers = new Headers({

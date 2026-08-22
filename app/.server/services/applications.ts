@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq, notInArray } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { assertApplicationTransition, type ApplicationStatus } from '../../domain/application'
@@ -54,7 +54,10 @@ export interface CandidateApplicationService {
   list(candidateId: string): Promise<readonly CandidateApplication[]>
   get(candidateId: string, applicationId: string): Promise<CandidateApplicationDetail>
   withdraw(candidateId: string, applicationId: string, now?: Date): Promise<ApplicationRecord>
+  countActiveFor(candidateId: string): Promise<number>
 }
+
+const CLOSED_STATUSES = ['hired', 'rejected', 'withdrawn'] as const
 
 export function createCandidateApplicationService(db: Database): CandidateApplicationService {
   async function hydrate(row: ApplicationRow): Promise<CandidateApplication> {
@@ -216,6 +219,23 @@ export function createCandidateApplicationService(db: Database): CandidateApplic
         })
       })
       return mapApplication(next)
+    },
+
+    // No requireCandidate here: this is a read-only count scoped to the
+    // caller's own id by the WHERE clause below, and the root loader already
+    // knows the viewer's role. Adding a role round trip to every page view
+    // would undo the point of counting instead of listing.
+    async countActiveFor(candidateId) {
+      const rows = await db
+        .select({ total: count() })
+        .from(applications)
+        .where(
+          and(
+            eq(applications.candidateId, candidateId),
+            notInArray(applications.status, [...CLOSED_STATUSES]),
+          ),
+        )
+      return rows[0]?.total ?? 0
     },
   }
 }

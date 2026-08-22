@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq } from 'drizzle-orm'
 
 import type { PublicJob } from '../../domain/job'
 import type { Database } from '../db/client'
@@ -12,6 +12,7 @@ export interface SavedJobsService {
   save(candidateId: string, jobId: string, now?: Date): Promise<void>
   remove(candidateId: string, jobId: string): Promise<void>
   isSaved(candidateId: string, jobId: string): Promise<boolean>
+  countFor(candidateId: string): Promise<number>
 }
 
 export function createSavedJobsService(db: Database): SavedJobsService {
@@ -56,6 +57,18 @@ export function createSavedJobsService(db: Database): SavedJobsService {
         .where(and(eq(savedJobs.userId, candidateId), eq(savedJobs.jobId, jobId)))
         .limit(1)
       return rows.length > 0
+    },
+
+    // No requireCandidate here: this is a read-only count scoped to the
+    // caller's own id by the WHERE clause below, and the root loader already
+    // knows the viewer's role. Adding a role round trip to every page view
+    // would undo the point of counting instead of listing.
+    async countFor(candidateId) {
+      const rows = await db
+        .select({ total: count() })
+        .from(savedJobs)
+        .where(eq(savedJobs.userId, candidateId))
+      return rows[0]?.total ?? 0
     },
   }
 }
