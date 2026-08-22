@@ -5,6 +5,7 @@ import { getRuntimeEnv } from '../.server/env'
 import { getRuntimeServices } from '../.server/runtime'
 import { JobDetailView } from '../components'
 import type { Job } from '../domain'
+import { useNonce } from '../nonce'
 import { useRootData } from '../root'
 import type { Route } from './+types/job-detail'
 
@@ -113,6 +114,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
 
 export default function JobDetail({ loaderData }: Route.ComponentProps) {
   const { viewer, csrfToken } = useRootData()
+  const nonce = useNonce()
   const location = useLocation()
   const navigate = useNavigate()
   const saveFetcher = useFetcher()
@@ -167,7 +169,11 @@ export default function JobDetail({ loaderData }: Route.ComponentProps) {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: loaderData.jsonLd }} />
+      <script
+        type="application/ld+json"
+        nonce={nonce}
+        dangerouslySetInnerHTML={{ __html: loaderData.jsonLd }}
+      />
       <JobDetailView
         job={loaderData.job}
         jobsHref={loaderData.jobsHref}

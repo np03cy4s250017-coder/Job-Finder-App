@@ -17,6 +17,7 @@ import { issueCsrfToken } from './.server/security/csrf'
 import { getRuntimeEnv } from './.server/env'
 import type { Route } from './+types/root'
 import { AppShell, type ShellUser } from './components'
+import { useNonce } from './nonce'
 import stylesheet from './styles/app.css?url'
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -54,19 +55,6 @@ export async function loader({ request }: Route.LoaderArgs) {
   )
 }
 
-export function headers({ loaderHeaders }: Route.HeadersArgs) {
-  const responseHeaders = new Headers(loaderHeaders)
-  responseHeaders.set(
-    'Content-Security-Policy',
-    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
-  )
-  responseHeaders.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=()')
-  responseHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-  responseHeaders.set('X-Content-Type-Options', 'nosniff')
-  responseHeaders.set('X-Frame-Options', 'DENY')
-  return responseHeaders
-}
-
 export const links: Route.LinksFunction = () => [
   { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
   { rel: 'stylesheet', href: stylesheet },
@@ -81,6 +69,7 @@ export const meta: Route.MetaFunction = () => [
 ]
 
 export function Layout({ children }: { readonly children: ReactNode }) {
+  const nonce = useNonce()
   return (
     <html lang="en">
       <head>
@@ -95,8 +84,8 @@ export function Layout({ children }: { readonly children: ReactNode }) {
           Skip to content
         </a>
         {children}
-        <ScrollRestoration />
-        <Scripts />
+        <ScrollRestoration nonce={nonce} />
+        <Scripts nonce={nonce} />
       </body>
     </html>
   )
