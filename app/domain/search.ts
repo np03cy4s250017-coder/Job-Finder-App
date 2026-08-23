@@ -45,7 +45,13 @@ export function toFtsMatchExpression(query: string): string | null {
   ].slice(0, MAX_TERMS)
 
   if (terms.length === 0) return null
-  return terms.map((term) => `"${term}"*`).join(' AND ')
+  // Joined with OR, not AND: Nepal's job market is a few hundred live
+  // postings, not millions, so requiring every term to be present risks an
+  // empty page for an entirely reasonable multi-word query -- the worst
+  // outcome a job seeker can hit. BM25 (relevanceExpression in
+  // job-query.ts) still ranks a job matching more terms above one matching
+  // fewer, so relevance is carried by ranking, not by pruning the result set.
+  return terms.map((term) => `"${term}"*`).join(' OR ')
 }
 
 function escapeRegExp(value: string): string {

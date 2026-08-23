@@ -78,11 +78,11 @@ describe('rankJobs', () => {
 
 describe('toFtsMatchExpression', () => {
   it('quotes each term and makes it a prefix match', () => {
-    expect(toFtsMatchExpression('react senior')).toBe('"react"* AND "senior"*')
+    expect(toFtsMatchExpression('react senior')).toBe('"react"* OR "senior"*')
   })
 
   it('collapses whitespace and lowercases', () => {
-    expect(toFtsMatchExpression('  React   SENIOR ')).toBe('"react"* AND "senior"*')
+    expect(toFtsMatchExpression('  React   SENIOR ')).toBe('"react"* OR "senior"*')
   })
 
   it('returns null when nothing searchable survives', () => {
@@ -94,13 +94,15 @@ describe('toFtsMatchExpression', () => {
 
   it('strips punctuation rather than letting it reach the parser', () => {
     expect(toFtsMatchExpression('c++')).toBe('"c"*')
-    expect(toFtsMatchExpression('node.js')).toBe('"node"* AND "js"*')
+    expect(toFtsMatchExpression('node.js')).toBe('"node"* OR "js"*')
   })
 
   it('treats FTS operators as ordinary terms', () => {
-    // Without this, a user searching for "react or vue" would get an OR query.
-    expect(toFtsMatchExpression('react OR vue')).toBe('"react"* AND "or"* AND "vue"*')
-    expect(toFtsMatchExpression('a NEAR b')).toBe('"a"* AND "near"* AND "b"*')
+    // FTS operator words typed as ordinary search terms do not escape the
+    // quoting -- each is still individually quoted and joined like any other
+    // term, never interpreted as a real FTS5 operator.
+    expect(toFtsMatchExpression('react OR vue')).toBe('"react"* OR "or"* OR "vue"*')
+    expect(toFtsMatchExpression('a NEAR b')).toBe('"a"* OR "near"* OR "b"*')
   })
 
   it('cannot be used to inject a quote', () => {
@@ -112,7 +114,7 @@ describe('toFtsMatchExpression', () => {
 
   it('caps term count and term length', () => {
     const many = toFtsMatchExpression(Array.from({ length: 20 }, (_, i) => `t${i}`).join(' '))
-    expect((many ?? '').split(' AND ')).toHaveLength(10)
+    expect((many ?? '').split(' OR ')).toHaveLength(10)
 
     const long = toFtsMatchExpression('a'.repeat(80))
     expect(long).toBe(`"${'a'.repeat(32)}"*`)
