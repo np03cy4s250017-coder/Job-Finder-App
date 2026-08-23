@@ -57,6 +57,23 @@ export function jobScope(
 }
 
 /**
+ * The UTC calendar day of `posted_at` (falling back to `created_at` for a
+ * draft), floored to its day boundary in milliseconds.
+ *
+ * `Job.postedDate` in the domain model is a DATE, not a timestamp: `mapJob`
+ * builds it by truncating with `isoDate()`, and both `recencyBoost` and the
+ * tie-break in `rankJobs` (app/domain/search.ts) operate on that truncated
+ * string, not on the raw millisecond timestamp. Every SQL expression that
+ * feeds ranking or ordering must floor to the same day boundary, or a
+ * same-day posting at a different time of day would rank differently here
+ * than the JavaScript oracle does. Integer division by a day in milliseconds
+ * floors towards zero, which is a true floor for these always-positive epoch
+ * timestamps; CAST to INTEGER guards against the driver binding a parameter
+ * as REAL and silently falling back to floating-point division.
+ */
+const postedDay = sql`((CAST(COALESCE(j.posted_at, j.created_at) AS INTEGER) / 86400000) * 86400000)`
+
+/**
  * Relevance = BM25 over the weighted columns, lifted positive, scaled by the
  * same recency curve the JavaScript ranker used: 1 + 0.3 * max(0, 1 - days/60).
  *
@@ -65,14 +82,24 @@ export function jobScope(
  */
 export function relevanceExpression(query: JobQuery, now: number): SQL {
   if (toFtsMatchExpression(query.q) === null) return sql`0.0`
+  // The inner max(0.0, now - postedDay) mirrors recencyBoost's
+  // `Math.max(0, daysSincePosted)`: without it, a future-dated post (a
+  // negative day count) pushes the ratio above 1.0 and the multiplier above
+  // 1.3x, uncapped. The outer max(0.0, ...) mirrors recencyBoost's second
+  // clamp, keeping a post older than the 60-day window at a 1.0x floor
+  // instead of going negative.
   return sql`
     (-bm25(jobs_fts, 0.0, 10.0, 5.0, 3.0, 2.0, 1.5, 1.0))
-    * (1.0 + 0.3 * max(0.0, 1.0 - ((${now} - COALESCE(j.posted_at, j.created_at)) / 86400000.0) / 60.0))
+    * (1.0 + 0.3 * max(0.0, 1.0 - (max(0.0, (${now} - ${postedDay})) / 86400000.0) / 60.0))
   `
 }
 
 export function orderExpression(query: JobQuery, now: number): SQL {
-  const posted = sql`COALESCE(j.posted_at, j.created_at) DESC, j.id ASC`
+  // Ties on the day, then id -- exactly `rankJobs`'s fallback comparator,
+  // which compares `postedDate` (a day-granularity string) before `id`.
+  // Ordering by the raw millisecond timestamp instead would rank two
+  // same-day postings by time of day, which the oracle never does.
+  const posted = sql`${postedDay} DESC, j.id ASC`
   if (query.sort === 'newest') return posted
   if (query.sort === 'salary') {
     return sql`COALESCE(j.salary_max_npr, j.salary_min_npr, -1) DESC, ${posted}`
