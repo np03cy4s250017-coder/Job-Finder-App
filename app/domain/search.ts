@@ -60,6 +60,12 @@ export function searchTerms(query: string): readonly string[] {
   return [...new Set(normalise(query).split(/\s+/).filter(Boolean))]
 }
 
+/**
+ * Superseded by the SQL ranking in app/.server/services/job-query.ts.
+ *
+ * Kept as the differential-test oracle for ranking-parity.test.ts. Delete in
+ * phase 5, once the SQL path has carried production traffic.
+ */
 export function textScore(job: Job, terms: readonly string[]): number {
   const title = normalise(job.title)
   const company = normalise(job.company)
