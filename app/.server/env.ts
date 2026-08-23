@@ -9,6 +9,7 @@ export interface RuntimeEnv {
   readonly sessionSecret: string
   readonly seedDemo: boolean
   readonly appUrl: string
+  readonly sentryDsn: string | undefined
 }
 
 const developmentSecret = randomBytes(32).toString('hex')
@@ -20,6 +21,10 @@ const sourceSchema = z.object({
   SESSION_SECRET: z.string().optional(),
   SEED_DEMO: z.enum(['true', 'false']).optional(),
   APP_URL: z.url().optional(),
+  // Optional in every environment, including production: a missing DSN
+  // disables error reporting (see .server/observability/sentry.ts) rather
+  // than failing boot.
+  SENTRY_DSN: z.string().optional(),
 })
 
 export function parseRuntimeEnv(source: Record<string, string | undefined>): RuntimeEnv {
@@ -55,6 +60,7 @@ export function parseRuntimeEnv(source: Record<string, string | undefined>): Run
     sessionSecret,
     seedDemo: parsed.SEED_DEMO === undefined ? parsed.NODE_ENV !== 'production' : parsed.SEED_DEMO === 'true',
     appUrl: parsed.APP_URL ?? 'http://localhost:5173',
+    sentryDsn: parsed.SENTRY_DSN,
   }
 }
 

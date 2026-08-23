@@ -57,4 +57,25 @@ describe('runtime environment', () => {
       SEED_DEMO: 'true',
     })).toThrow('SEED_DEMO')
   })
+
+  it('leaves Sentry reporting disabled by default and enables it only when a DSN is set', () => {
+    const secret = 'a-secure-session-secret-with-at-least-32-characters'
+
+    const withoutDsn = parseRuntimeEnv({
+      NODE_ENV: 'production',
+      SESSION_SECRET: secret,
+      DATABASE_URL: 'libsql://devjobs.example.turso.io',
+      APP_URL: 'https://jobs.example.com',
+    })
+    expect(withoutDsn.sentryDsn).toBeUndefined()
+
+    const withDsn = parseRuntimeEnv({
+      NODE_ENV: 'production',
+      SESSION_SECRET: secret,
+      DATABASE_URL: 'libsql://devjobs.example.turso.io',
+      APP_URL: 'https://jobs.example.com',
+      SENTRY_DSN: 'https://key@o0.ingest.sentry.io/1',
+    })
+    expect(withDsn.sentryDsn).toBe('https://key@o0.ingest.sentry.io/1')
+  })
 })

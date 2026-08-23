@@ -8,8 +8,9 @@ import { isbot } from "isbot";
 import type { RenderToPipeableStreamOptions } from "react-dom/server";
 import { renderToPipeableStream } from "react-dom/server";
 
-import { requestIdRouterContext, withRequestId } from "./.server/observability/context";
+import { currentRequestId, requestIdRouterContext, withRequestId } from "./.server/observability/context";
 import { logger } from "./.server/observability/logger";
+import { reportError } from "./.server/observability/sentry";
 import { NonceProvider } from "./nonce";
 
 export const streamTimeout = 5_000;
@@ -52,6 +53,14 @@ export function handleError(error: unknown, { request }: { request: Request }): 
     error,
     method: request.method,
     url: request.url,
+  });
+  // reportError itself skips thrown Response objects (redirects, 403, 404,
+  // 429, ...) — those are control flow, not failures, and reporting them
+  // would burn the Sentry free tier on ordinary traffic within a day. It is
+  // also a no-op with no SENTRY_DSN configured, and never throws.
+  reportError(error, {
+    requestId: currentRequestId(),
+    route: new URL(request.url).pathname,
   });
 }
 

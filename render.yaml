@@ -18,3 +18,5 @@ services:
         sync: false
       - key: SEED_DEMO
         value: "false"
+      - key: SENTRY_DSN
+        sync: false
