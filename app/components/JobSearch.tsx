@@ -150,7 +150,7 @@ function JobFilterForm({ query, facets, action, idPrefix, onSubmit }: FilterForm
             disabled={query.workMode !== 'all' && query.workMode !== 'Remote'}
           />
           <span>Fully remote only</span>
-          <small>{facets.remote}</small>
+          <small>{facets.workMode.Remote}</small>
         </label>
         <label className="check-control">
           <input

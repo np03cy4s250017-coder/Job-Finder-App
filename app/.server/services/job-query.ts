@@ -12,12 +12,20 @@ export type FacetDimension = 'type' | 'level' | 'workMode'
  * `release` names a dimension to leave unfiltered, which is what makes facet
  * counts honest: the count for "Contract" is the number of jobs you would see
  * if you switched the type filter to Contract while keeping every other filter.
+ *
+ * `companyJoin` controls whether the FROM clause joins `companies c`. Every
+ * job has exactly one company (`jobs.company_id` is NOT NULL and ON DELETE
+ * RESTRICT), so the join never changes which jobs match or how many rows come
+ * back -- it only makes company columns (`c.*`) available. Callers that never
+ * select `c.*` (the count query, the facet union) should pass `false` so they
+ * are not paying for a join whose output they discard.
  */
 export function jobScope(
   query: JobQuery,
   now: number,
   viewerId: string | undefined,
   release: FacetDimension | null,
+  companyJoin = true,
 ): SQL {
   const match = toFtsMatchExpression(query.q)
 
@@ -44,14 +52,14 @@ export function jobScope(
     )
   }
 
-  // Every job has exactly one company (jobs.company_id is NOT NULL and
-  // ON DELETE RESTRICT), so this join never changes which jobs match or how
-  // many rows come back -- it just makes company columns (c.*) available to
-  // callers that need them, such as the results query in jobs.ts.
   const from =
     match === null
-      ? sql`FROM jobs j JOIN companies c ON c.id = j.company_id`
-      : sql`FROM jobs_fts JOIN jobs j ON j.id = jobs_fts.job_id JOIN companies c ON c.id = j.company_id`
+      ? companyJoin
+        ? sql`FROM jobs j JOIN companies c ON c.id = j.company_id`
+        : sql`FROM jobs j`
+      : companyJoin
+        ? sql`FROM jobs_fts JOIN jobs j ON j.id = jobs_fts.job_id JOIN companies c ON c.id = j.company_id`
+        : sql`FROM jobs_fts JOIN jobs j ON j.id = jobs_fts.job_id`
 
   return sql`${from} WHERE ${sql.join(conditions, sql` AND `)}`
 }

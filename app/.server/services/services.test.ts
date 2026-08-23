@@ -31,6 +31,30 @@ describe('public jobs and saves', () => {
     expect(result.facets.type.Contract).toBe(0)
   })
 
+  it('keeps facet counts honest against sibling filters', async () => {
+    const service = createJobsService(handle.db)
+    const all = await service.list({ now })
+    const contractOnly = await service.list({
+      query: { ...DEFAULT_JOB_QUERY, type: 'Contract' },
+      now,
+    })
+
+    // Releasing the dimension you are counting means the type facet is stable
+    // no matter which type is selected.
+    expect(contractOnly.facets.type).toEqual(all.facets.type)
+    // Other dimensions do narrow.
+    expect(
+      Object.values(contractOnly.facets.level).reduce((a, b) => a + b, 0),
+    ).toBeLessThanOrEqual(Object.values(all.facets.level).reduce((a, b) => a + b, 0))
+  })
+
+  it('reports the remote count as the Remote bucket of the work mode facet', async () => {
+    const service = createJobsService(handle.db)
+    const result = await service.list({ query: { ...DEFAULT_JOB_QUERY, remoteOnly: true }, now })
+
+    expect(result.facets.workMode.Remote).toBe(result.total)
+  })
+
   it('loads a company profile from company data with all of its active jobs', async () => {
     const service = createJobsService(handle.db)
     const result = await service.getCompany(DEMO_ACCOUNTS.companyId, undefined, now)
