@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { and, eq, lt } from 'drizzle-orm'
+import { and, eq, gt, inArray, lt } from 'drizzle-orm'
 
 import type { Database } from '../db/client'
 import { sessions, users, type UserRole } from '../db/schema'
@@ -120,25 +120,41 @@ export function serializeSessionCookie(
   ].join('; ')
 }
 
-export function clearSessionCookie(options: { readonly secure?: boolean } = {}): string {
+export function clearSessionCookies(
+  options: { readonly secure?: boolean } = {},
+): readonly string[] {
   const secure = options.secure ?? process.env.NODE_ENV === 'production'
-  return [
-    `${sessionCookieName(secure)}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    'Max-Age=0',
-    ...(secure ? ['Secure'] : []),
-  ].join('; ')
+  // Both names are cleared unconditionally. It costs one header and it closes
+  // the case where an injected unprefixed cookie would outlive sign-out.
+  return [SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME].map((name) =>
+    [
+      `${name}=`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=0',
+      ...(secure ? ['Secure'] : []),
+    ].join('; '),
+  )
 }
 
-export function readSessionToken(cookieHeader: string | null): string | null {
+export function readSessionToken(
+  cookieHeader: string | null,
+  options: { readonly secure?: boolean } = {},
+): string | null {
   if (cookieHeader === null) return null
+  const secure = options.secure ?? process.env.NODE_ENV === 'production'
+
+  // Over HTTPS only the __Host- prefixed cookie is trusted. The prefix is what
+  // stops a sibling subdomain from writing a session cookie for this origin;
+  // accepting the bare name as a fallback would hand that guarantee back.
+  const accepted: readonly string[] = secure
+    ? [SECURE_SESSION_COOKIE_NAME]
+    : [SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME]
+
   for (const cookie of cookieHeader.split(';')) {
     const [name, ...value] = cookie.trim().split('=')
-    if (name === SESSION_COOKIE_NAME || name === SECURE_SESSION_COOKIE_NAME) {
-      return value.join('=') || null
-    }
+    if (name !== undefined && accepted.includes(name)) return value.join('=') || null
   }
   return null
 }
@@ -147,15 +163,18 @@ export async function limitConcurrentSessions(
   db: Database,
   userId: string,
   keep: number,
+  now: Date = new Date(),
 ): Promise<void> {
-  const active = await db
+  const live = await db
     .select({ tokenHash: sessions.tokenHash })
     .from(sessions)
-    .where(and(eq(sessions.userId, userId)))
+    .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, now.getTime())))
     .orderBy(sessions.lastSeenAt)
 
-  const remove = active.slice(0, Math.max(0, active.length - keep))
-  for (const session of remove) {
-    await db.delete(sessions).where(eq(sessions.tokenHash, session.tokenHash))
-  }
+  const stale = live.slice(0, Math.max(0, live.length - keep)).map(({ tokenHash }) => tokenHash)
+  if (stale.length === 0) return
+
+  // One statement, not one per row: each round trip to a remote libSQL server
+  // costs more than the delete itself.
+  await db.delete(sessions).where(inArray(sessions.tokenHash, stale))
 }

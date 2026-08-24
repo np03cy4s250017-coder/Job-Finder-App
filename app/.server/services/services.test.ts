@@ -31,6 +31,30 @@ describe('public jobs and saves', () => {
     expect(result.facets.type.Contract).toBe(0)
   })
 
+  it('keeps facet counts honest against sibling filters', async () => {
+    const service = createJobsService(handle.db)
+    const all = await service.list({ now })
+    const contractOnly = await service.list({
+      query: { ...DEFAULT_JOB_QUERY, type: 'Contract' },
+      now,
+    })
+
+    // Releasing the dimension you are counting means the type facet is stable
+    // no matter which type is selected.
+    expect(contractOnly.facets.type).toEqual(all.facets.type)
+    // Other dimensions do narrow.
+    expect(
+      Object.values(contractOnly.facets.level).reduce((a, b) => a + b, 0),
+    ).toBeLessThanOrEqual(Object.values(all.facets.level).reduce((a, b) => a + b, 0))
+  })
+
+  it('reports the remote count as the Remote bucket of the work mode facet', async () => {
+    const service = createJobsService(handle.db)
+    const result = await service.list({ query: { ...DEFAULT_JOB_QUERY, remoteOnly: true }, now })
+
+    expect(result.facets.workMode.Remote).toBe(result.total)
+  })
+
   it('loads a company profile from company data with all of its active jobs', async () => {
     const service = createJobsService(handle.db)
     const result = await service.getCompany(DEMO_ACCOUNTS.companyId, undefined, now)
@@ -51,6 +75,62 @@ describe('public jobs and saves', () => {
 
     expect(await service.isSaved(DEMO_ACCOUNTS.candidate.id, 'job-everest-react')).toBe(true)
     expect(await service.list(DEMO_ACCOUNTS.candidate.id)).toHaveLength(1)
+  })
+
+  it('counts saved jobs and active applications without loading their rows', async () => {
+    const saved = createSavedJobsService(handle.db)
+    const candidate = createCandidateApplicationService(handle.db)
+
+    expect(await saved.countFor(DEMO_ACCOUNTS.candidate.id)).toBe(
+      (await saved.list(DEMO_ACCOUNTS.candidate.id)).length,
+    )
+
+    const active = await candidate.countActiveFor(DEMO_ACCOUNTS.candidate.id)
+    const listed = (await candidate.list(DEMO_ACCOUNTS.candidate.id)).filter(
+      ({ status }) => !['hired', 'rejected', 'withdrawn'].includes(status),
+    ).length
+    expect(active).toBe(listed)
+  })
+
+  it('paginates in the database and reports a total larger than the page', async () => {
+    const service = createJobsService(handle.db)
+    const page1 = await service.list({ page: 1, pageSize: 2, now })
+    const page2 = await service.list({ page: 2, pageSize: 2, now })
+
+    expect(page1.jobs).toHaveLength(2)
+    expect(page1.total).toBeGreaterThan(2)
+    expect(page1.pageSize).toBe(2)
+    expect(page2.jobs.map(({ id }) => id)).not.toEqual(page1.jobs.map(({ id }) => id))
+  })
+
+  it('excludes a job whose text does not match, and keeps ordering stable', async () => {
+    const service = createJobsService(handle.db)
+    const first = await service.list({ query: { ...DEFAULT_JOB_QUERY, q: 'react' }, now })
+    const second = await service.list({ query: { ...DEFAULT_JOB_QUERY, q: 'react' }, now })
+
+    expect(first.jobs.map(({ id }) => id)).toEqual(second.jobs.map(({ id }) => id))
+    expect(first.jobs.every(({ title, tags, description }) =>
+      `${title} ${tags.join(' ')} ${description}`.toLowerCase().includes('react'),
+    )).toBe(true)
+  })
+
+  it('marks saved jobs without a second query', async () => {
+    const saved = createSavedJobsService(handle.db)
+    await saved.save(DEMO_ACCOUNTS.candidate.id, 'job-everest-react', now)
+
+    const service = createJobsService(handle.db)
+    const result = await service.list({ viewerId: DEMO_ACCOUNTS.candidate.id, now })
+    const target = result.jobs.find(({ id }) => id === 'job-everest-react')
+
+    expect(target?.saved).toBe(true)
+  })
+
+  it('returns nothing for savedOnly when there is no viewer', async () => {
+    const service = createJobsService(handle.db)
+    const result = await service.list({ query: { ...DEFAULT_JOB_QUERY, savedOnly: true }, now })
+
+    expect(result.jobs).toHaveLength(0)
+    expect(result.total).toBe(0)
   })
 })
 

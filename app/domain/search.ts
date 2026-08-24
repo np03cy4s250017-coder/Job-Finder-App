@@ -20,6 +20,40 @@ const DAY_MS = 86_400_000
 
 const normalise = (value: string): string => value.trim().toLocaleLowerCase('en')
 
+const MAX_TERMS = 10
+const MAX_TERM_LENGTH = 32
+
+/**
+ * Build a safe FTS5 MATCH expression from untrusted input.
+ *
+ * FTS5's MATCH argument is a query language, not a string: an unbalanced quote
+ * or a bare `*` is a syntax error that surfaces as a 500, and `OR` / `NEAR` /
+ * `column:` would let a visitor rewrite the query. Every term here is reduced
+ * to alphanumerics, so nothing the user types can reach the parser as syntax.
+ *
+ * Returns null when nothing searchable survives; callers treat that as "no text
+ * filter", not as "no results".
+ */
+export function toFtsMatchExpression(query: string): string | null {
+  const terms = [
+    ...new Set(
+      normalise(query)
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+        .map((term) => term.slice(0, MAX_TERM_LENGTH)),
+    ),
+  ].slice(0, MAX_TERMS)
+
+  if (terms.length === 0) return null
+  // Joined with OR, not AND: Nepal's job market is a few hundred live
+  // postings, not millions, so requiring every term to be present risks an
+  // empty page for an entirely reasonable multi-word query -- the worst
+  // outcome a job seeker can hit. BM25 (relevanceExpression in
+  // job-query.ts) still ranks a job matching more terms above one matching
+  // fewer, so relevance is carried by ranking, not by pruning the result set.
+  return terms.map((term) => `"${term}"*`).join(' OR ')
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -32,6 +66,12 @@ export function searchTerms(query: string): readonly string[] {
   return [...new Set(normalise(query).split(/\s+/).filter(Boolean))]
 }
 
+/**
+ * Superseded by the SQL ranking in app/.server/services/job-query.ts.
+ *
+ * Kept as the differential-test oracle for ranking-parity.test.ts. Delete in
+ * phase 5, once the SQL path has carried production traffic.
+ */
 export function textScore(job: Job, terms: readonly string[]): number {
   const title = normalise(job.title)
   const company = normalise(job.company)

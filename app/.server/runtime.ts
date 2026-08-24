@@ -1,6 +1,7 @@
 import { createAuthService, type AuthService } from './auth'
 import { createDatabase, initializeDatabase, type DatabaseHandle } from './db'
 import { getRuntimeEnv } from './env'
+import { logger } from './observability/logger'
 import {
   createCandidateApplicationService,
   createEmployerService,
@@ -57,7 +58,8 @@ export async function databaseIsReady(): Promise<boolean> {
     const runtime = await getRuntimeServices()
     await runtime.database.client.execute('SELECT 1')
     return true
-  } catch {
+  } catch (error) {
+    logger.error('readiness check failed', { err: error })
     return false
   }
 }

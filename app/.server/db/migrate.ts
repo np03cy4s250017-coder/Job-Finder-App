@@ -122,10 +122,27 @@ const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS application_events_application_idx ON application_events(application_id, created_at)`,
     ],
   },
+  {
+    id: '0002_jobs_fts',
+    statements: [
+      `CREATE VIRTUAL TABLE IF NOT EXISTS jobs_fts USING fts5(
+        job_id UNINDEXED,
+        title,
+        tags,
+        company,
+        location,
+        summary,
+        description,
+        tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '2 3'
+      )`,
+      `CREATE INDEX IF NOT EXISTS jobs_facet_idx
+        ON jobs(status, expires_at, type, level, work_mode, salary_min_npr)`,
+    ],
+  },
 ]
 
 export async function migrateDatabase(handle: DatabaseHandle): Promise<readonly string[]> {
-  await handle.client.execute('PRAGMA foreign_keys = ON')
   await handle.client.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY NOT NULL,
     applied_at INTEGER NOT NULL

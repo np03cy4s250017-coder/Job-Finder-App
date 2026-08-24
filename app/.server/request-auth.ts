@@ -1,7 +1,7 @@
 import { redirect } from 'react-router'
 
 import {
-  clearSessionCookie,
+  clearSessionCookies,
   readSessionToken,
   serializeSessionCookie,
   type CreatedSession,
@@ -12,7 +12,9 @@ import { getRuntimeServices } from './runtime'
 import { requestUsesSecureCookies } from './security/cookies'
 
 export async function getViewer(request: Request): Promise<SessionUser | null> {
-  const token = readSessionToken(request.headers.get('Cookie'))
+  const token = readSessionToken(request.headers.get('Cookie'), {
+    secure: requestUsesSecureCookies(request),
+  })
   if (token === null) return null
   const { auth } = await getRuntimeServices()
   return auth.authenticateToken(token)
@@ -38,8 +40,8 @@ export function sessionCookieHeader(request: Request, session: CreatedSession): 
   return serializeSessionCookie(session, { secure: requestUsesSecureCookies(request) })
 }
 
-export function clearedSessionCookieHeader(request: Request): string {
-  return clearSessionCookie({ secure: requestUsesSecureCookies(request) })
+export function clearedSessionCookieHeaders(request: Request): readonly string[] {
+  return clearSessionCookies({ secure: requestUsesSecureCookies(request) })
 }
 
 export function safeReturnTo(value: FormDataEntryValue | string | null, fallback = '/jobs'): string {

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { ReactNode } from 'react'
 import {
   data,
@@ -11,13 +13,49 @@ import {
   useRouteLoaderData,
 } from 'react-router'
 
+import { requestIdRouterContext, withRequestId } from './.server/observability/context'
 import { getViewer } from './.server/request-auth'
 import { getRuntimeServices } from './.server/runtime'
 import { issueCsrfToken } from './.server/security/csrf'
+import { enforceRateLimit } from './.server/security/request-limit'
 import { getRuntimeEnv } from './.server/env'
 import type { Route } from './+types/root'
 import { AppShell, type ShellUser } from './components'
+import { useNonce } from './nonce'
 import stylesheet from './styles/app.css?url'
+
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+// Mints one request id per request, before any loader or action runs, and
+// enters the AsyncLocalStorage scope the structured logger reads from. Every
+// `logger.*` call made by loaders/actions (rate limiting, sign-in, saves,
+// applications, ...) for this request is now correlated. entry.server.tsx
+// reads the same id back off `context` at render time rather than minting its
+// own, so a single request has exactly one requestId end to end.
+export const middleware: Route.MiddlewareFunction[] = [
+  async ({ request, context }, next) => {
+    const requestId = randomUUID()
+    context.set(requestIdRouterContext, requestId)
+
+    /**
+     * The catch-all limiter from spec §1.2. The per-route buckets cover
+     * sign-in, registration, applications and saves; this covers everything
+     * else that changes state — employer job writes, application transitions,
+     * withdrawals — none of which has a bucket of its own. Without it the
+     * `global` bucket is configuration nobody enforces.
+     *
+     * Deliberately restricted to state-changing methods. Root middleware runs
+     * for every document and data request, so applying 300/min to reads would
+     * throttle ordinary browsing (a single page view is several requests)
+     * rather than abuse.
+     */
+    if (!READ_METHODS.has(request.method)) {
+      enforceRateLimit(request, 'global')
+    }
+
+    return withRequestId(requestId, () => next())
+  },
+]
 
 export async function loader({ request }: Route.LoaderArgs) {
   const { sessionSecret } = getRuntimeEnv()
@@ -31,14 +69,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   if (viewer?.role === 'candidate') {
     const { savedJobs, applications } = await getRuntimeServices()
-    const [saved, candidateApplications] = await Promise.all([
-      savedJobs.list(viewer.id),
-      applications.list(viewer.id),
+    ;[savedCount, applicationCount] = await Promise.all([
+      savedJobs.countFor(viewer.id),
+      applications.countActiveFor(viewer.id),
     ])
-    savedCount = saved.length
-    applicationCount = candidateApplications.filter(
-      ({ status }) => !['hired', 'rejected', 'withdrawn'].includes(status),
-    ).length
   }
 
   const headers = new Headers({
@@ -58,19 +92,6 @@ export async function loader({ request }: Route.LoaderArgs) {
   )
 }
 
-export function headers({ loaderHeaders }: Route.HeadersArgs) {
-  const responseHeaders = new Headers(loaderHeaders)
-  responseHeaders.set(
-    'Content-Security-Policy',
-    "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
-  )
-  responseHeaders.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=()')
-  responseHeaders.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-  responseHeaders.set('X-Content-Type-Options', 'nosniff')
-  responseHeaders.set('X-Frame-Options', 'DENY')
-  return responseHeaders
-}
-
 export const links: Route.LinksFunction = () => [
   { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
   { rel: 'stylesheet', href: stylesheet },
@@ -85,6 +106,7 @@ export const meta: Route.MetaFunction = () => [
 ]
 
 export function Layout({ children }: { readonly children: ReactNode }) {
+  const nonce = useNonce()
   return (
     <html lang="en">
       <head>
@@ -99,8 +121,8 @@ export function Layout({ children }: { readonly children: ReactNode }) {
           Skip to content
         </a>
         {children}
-        <ScrollRestoration />
-        <Scripts />
+        <ScrollRestoration nonce={nonce} />
+        <Scripts nonce={nonce} />
       </body>
     </html>
   )

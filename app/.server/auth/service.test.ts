@@ -1,6 +1,8 @@
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { initializeDatabase } from '../db'
+import { sessions, users } from '../db/schema'
 import { DEMO_ACCOUNTS } from '../db/seed'
 import { createTestDatabase } from '../db/testing'
 import { AuthError, createAuthService } from './service'
@@ -60,5 +62,26 @@ describe('authentication service', () => {
 
     await auth.logout(result.session.token)
     expect(await auth.authenticateToken(result.session.token, now)).toBeNull()
+  })
+
+  it('keeps at most four live sessions per user, counting the one just created', async () => {
+    const auth = createAuthService(handle.db)
+    await auth.registerCandidate({
+      email: 'cap@devjobs.local',
+      name: 'Cap Tester',
+      password: 'Candidate!2026',
+    })
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await auth.login({ email: 'cap@devjobs.local', password: 'Candidate!2026' })
+    }
+
+    const rows = await handle.db
+      .select({ tokenHash: sessions.tokenHash })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(eq(users.email, 'cap@devjobs.local'))
+
+    expect(rows).toHaveLength(4)
   })
 })

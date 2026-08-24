@@ -1,12 +1,13 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql, type SQL } from 'drizzle-orm'
 
-import { applyJobFilters, jobFacetCounts, type JobFacetCounts } from '../../domain/filter'
-import type { PublicJob } from '../../domain/job'
+import type { JobFacetCounts } from '../../domain/filter'
+import { JOB_LEVELS, JOB_TYPES, WORK_MODES, type PublicJob } from '../../domain/job'
 import { normaliseJobQuery, type JobQuery } from '../../domain/query'
 import { rankJobs } from '../../domain/search'
 import type { Database } from '../db/client'
 import { companies, jobs, savedJobs } from '../db/schema'
-import { mapJob } from './mappers'
+import { jobScope, orderExpression, type FacetDimension } from './job-query'
+import { mapJob, mapSearchRow } from './mappers'
 
 export interface ListJobsInput {
   readonly query?: Partial<JobQuery>
@@ -47,6 +48,57 @@ export interface JobsService {
   getCompany(companyId: string, viewerId?: string, now?: Date): Promise<CompanyJobsResult | null>
 }
 
+const FACET_DIMENSIONS: readonly { readonly dim: FacetDimension; readonly column: SQL }[] = [
+  { dim: 'type', column: sql`j.type` },
+  { dim: 'level', column: sql`j.level` },
+  { dim: 'workMode', column: sql`j.work_mode` },
+]
+
+async function facetsFor(
+  db: Database,
+  query: JobQuery,
+  at: number,
+  viewerId: string | undefined,
+): Promise<JobFacetCounts> {
+  // One round trip for all three dimensions. Against a network-attached
+  // database the round trip costs more than the counting does. None of these
+  // branches select c.*, so jobScope is asked to skip the companies join.
+  const unioned = sql.join(
+    FACET_DIMENSIONS.map(
+      ({ dim, column }) => sql`
+        SELECT ${dim} AS dim, ${column} AS value, COUNT(*) AS n
+        ${jobScope(query, at, viewerId, dim, false)}
+        GROUP BY ${column}
+      `,
+    ),
+    sql` UNION ALL `,
+  )
+
+  const [rows, savedRows] = await Promise.all([
+    db.all<{ dim: string; value: string; n: number }>(unioned),
+    viewerId === undefined
+      ? Promise.resolve([{ total: 0 }])
+      : db.all<{ total: number }>(
+          sql`SELECT COUNT(*) AS total ${jobScope({ ...query, savedOnly: true }, at, viewerId, null, false)}`,
+        ),
+  ])
+
+  const bucket = <T extends string>(dim: string, values: readonly T[]): Record<T, number> =>
+    Object.fromEntries(
+      values.map((value) => [
+        value,
+        rows.find((row) => row.dim === dim && row.value === value)?.n ?? 0,
+      ]),
+    ) as Record<T, number>
+
+  return {
+    type: bucket('type', JOB_TYPES),
+    level: bucket('level', JOB_LEVELS),
+    workMode: bucket('workMode', WORK_MODES),
+    saved: savedRows[0]?.total ?? 0,
+  }
+}
+
 export function createJobsService(db: Database): JobsService {
   async function savedIdsFor(viewerId?: string): Promise<ReadonlySet<string>> {
     if (viewerId === undefined) return new Set()
@@ -57,40 +109,38 @@ export function createJobsService(db: Database): JobsService {
     return new Set(rows.map(({ jobId }) => jobId))
   }
 
-  async function activeJobs(now: Date) {
-    const rows = await db
-      .select({ job: jobs, company: companies })
-      .from(jobs)
-      .innerJoin(companies, eq(companies.id, jobs.companyId))
-      .where(eq(jobs.status, 'published'))
-
-    return rows
-      .filter(({ job }) => job.expiresAt === null || job.expiresAt > now.getTime())
-      .map(({ job, company }) => mapJob(job, company))
-  }
-
   return {
     async list(input = {}) {
       const now = input.now ?? new Date()
+      const at = now.getTime()
       const query = normaliseJobQuery(input.query ?? {})
       const page = Math.max(1, Math.floor(input.page ?? 1))
       const pageSize = Math.min(50, Math.max(1, Math.floor(input.pageSize ?? 20)))
-      const [catalogue, savedIds] = await Promise.all([
-        activeJobs(now),
-        savedIdsFor(input.viewerId),
+      const scope = jobScope(query, at, input.viewerId, null)
+      const countScope = jobScope(query, at, input.viewerId, null, false)
+
+      const [totals, rows, facets] = await Promise.all([
+        db.all<{ total: number }>(sql`SELECT COUNT(*) AS total ${countScope}`),
+        db.all<Record<string, unknown>>(sql`
+          SELECT j.*, c.id AS c_id, c.name AS c_name, c.logo_url AS c_logo_url,
+                 c.verified AS c_verified,
+                 CASE WHEN ${input.viewerId === undefined
+                   ? sql`0`
+                   : sql`EXISTS (SELECT 1 FROM saved_jobs sv
+                                 WHERE sv.job_id = j.id AND sv.user_id = ${input.viewerId})`}
+                   THEN 1 ELSE 0 END AS is_saved
+          ${scope}
+          ORDER BY ${orderExpression(query, at)}
+          LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
+        `),
+        facetsFor(db, query, at, input.viewerId),
       ])
-      const filtered = applyJobFilters(catalogue, query, savedIds)
-      const ranked = rankJobs(filtered, query, now)
-      const total = ranked.length
-      const start = (page - 1) * pageSize
-      const resultJobs = ranked.slice(start, start + pageSize).map(({ job }) => ({
-        ...job,
-        saved: savedIds.has(job.id),
-      }))
+
+      const total = totals[0]?.total ?? 0
 
       return {
-        jobs: resultJobs,
-        facets: jobFacetCounts(catalogue, query, savedIds, now),
+        jobs: rows.map((row) => ({ ...mapSearchRow(row), saved: row.is_saved === 1 })),
+        facets,
         total,
         page,
         pageSize,

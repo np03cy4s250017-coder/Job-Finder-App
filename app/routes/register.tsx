@@ -5,6 +5,7 @@ import { getViewer, safeReturnTo, sessionCookieHeader } from '../.server/request
 import { getRuntimeServices } from '../.server/runtime'
 import { getRuntimeEnv } from '../.server/env'
 import { requireValidCsrf } from '../.server/security/csrf'
+import { enforceRateLimit } from '../.server/security/request-limit'
 import { useRootData } from '../root'
 import type { Route } from './+types/register'
 import {
@@ -23,6 +24,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const formData = await request.formData()
   await requireValidCsrf(request, formData, getRuntimeEnv().sessionSecret)
+  enforceRateLimit(request, 'register')
   const values = authValues(formData)
   const parsed = registrationSchema.safeParse({
     name: formData.get('name'),

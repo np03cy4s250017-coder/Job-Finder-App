@@ -32,7 +32,6 @@ export interface JobFacetCounts {
   readonly type: Readonly<Record<JobType, number>>
   readonly level: Readonly<Record<JobLevel, number>>
   readonly workMode: Readonly<Record<WorkMode, number>>
-  readonly remote: number
   readonly saved: number
 }
 
@@ -59,7 +58,6 @@ export function jobFacetCounts(
     type,
     level,
     workMode,
-    remote: count({ ...query, workMode: 'all', remoteOnly: true }),
     saved: count({ ...query, savedOnly: true }),
   }
 }

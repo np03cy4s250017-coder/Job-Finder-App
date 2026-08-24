@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e:reset": "node scripts/reset-e2e-db.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bench": "vitest run --config vitest.bench.config.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.4",
