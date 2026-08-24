@@ -17,11 +17,14 @@ import { requestIdRouterContext, withRequestId } from './.server/observability/c
 import { getViewer } from './.server/request-auth'
 import { getRuntimeServices } from './.server/runtime'
 import { issueCsrfToken } from './.server/security/csrf'
+import { enforceRateLimit } from './.server/security/request-limit'
 import { getRuntimeEnv } from './.server/env'
 import type { Route } from './+types/root'
 import { AppShell, type ShellUser } from './components'
 import { useNonce } from './nonce'
 import stylesheet from './styles/app.css?url'
+
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 // Mints one request id per request, before any loader or action runs, and
 // enters the AsyncLocalStorage scope the structured logger reads from. Every
@@ -30,9 +33,26 @@ import stylesheet from './styles/app.css?url'
 // reads the same id back off `context` at render time rather than minting its
 // own, so a single request has exactly one requestId end to end.
 export const middleware: Route.MiddlewareFunction[] = [
-  async ({ context }, next) => {
+  async ({ request, context }, next) => {
     const requestId = randomUUID()
     context.set(requestIdRouterContext, requestId)
+
+    /**
+     * The catch-all limiter from spec §1.2. The per-route buckets cover
+     * sign-in, registration, applications and saves; this covers everything
+     * else that changes state — employer job writes, application transitions,
+     * withdrawals — none of which has a bucket of its own. Without it the
+     * `global` bucket is configuration nobody enforces.
+     *
+     * Deliberately restricted to state-changing methods. Root middleware runs
+     * for every document and data request, so applying 300/min to reads would
+     * throttle ordinary browsing (a single page view is several requests)
+     * rather than abuse.
+     */
+    if (!READ_METHODS.has(request.method)) {
+      enforceRateLimit(request, 'global')
+    }
+
     return withRequestId(requestId, () => next())
   },
 ]
